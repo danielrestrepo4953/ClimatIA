@@ -12,6 +12,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'weather.dart';
 import 'sky.dart';
 
+import 'package:workmanager/workmanager.dart';
+
+import 'agenda_store.dart';
+import 'tasks.dart';
+part 'agenda.dart';
+part 'editor.dart';
+
 const mint = Color(0xff75e3cb),
     muted = Color(0xffb1c8d0),
     panel = Color(0xff122c39),
@@ -69,8 +76,19 @@ void main() async {
     asset('map'),
     asset('model'),
     SharedPreferences.getInstance(),
+    AgendaStore.open(),
   ]);
+  final store = a[5] as AgendaStore;
+  await store.expand(plus(DateTime.now(), 62));
   runApp(Climate(a));
+  try {
+    await initNotifications();
+    await Workmanager().initialize(backgroundAgenda);
+    await store.register();
+    await store.schedule();
+  } catch (_) {
+    store.notificationError = true;
+  }
 }
 
 class Climate extends StatelessWidget {
@@ -80,6 +98,9 @@ class Climate extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'ClimatIA',
+    locale: const Locale('es'),
+    supportedLocales: const [Locale('es')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(
         seedColor: mint,
@@ -116,6 +137,19 @@ class _HomeState extends State<Home> {
   int tab = 0, layer = 0;
   bool busy = false, demo = false, failed = false;
   List? live;
+  AgendaStore? get store => widget.a.length > 5 ? widget.a[5] : null;
+  DateTime selected = day(DateTime.now());
+  int filter = 0;
+  void changed() {
+    if (mounted) setState(() {});
+  }
+
+  late final lifecycle = AppLifecycleListener(
+    onResume: () {
+      if (!busy && old) refresh();
+      changed();
+    },
+  );
   final voice = FlutterTts();
   final source = OpenMeteo();
   bool get frozen => demo || live == null;
@@ -136,6 +170,8 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    store?.addListener(changed);
+    lifecycle;
     final cache = prefs.getString('weather1');
     if (cache != null) live = jsonDecode(cache);
     if (live == null || old) refresh();
@@ -143,6 +179,8 @@ class _HomeState extends State<Home> {
 
   @override
   void dispose() {
+    store?.removeListener(changed);
+    lifecycle.dispose();
     voice.stop();
     super.dispose();
   }
@@ -347,71 +385,73 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton.icon(
-                    onPressed: search,
-                    icon: const Icon(Icons.location_on_outlined),
-                    label: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            name,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                            ),
+      child: tab == 2 && store != null
+          ? _Agenda(host: this, store: store!)
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: search,
+                          icon: const Icon(Icons.location_on_outlined),
+                          label: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              const Icon(Icons.expand_more),
+                            ],
                           ),
                         ),
-                        const Icon(Icons.expand_more),
-                      ],
-                    ),
+                      ),
+                      IconButton(
+                        tooltip: 'Buscar',
+                        onPressed: search,
+                        icon: const Icon(Icons.search),
+                      ),
+                      IconButton(
+                        tooltip: 'Mi ubicación',
+                        onPressed: locate,
+                        icon: const Icon(Icons.my_location),
+                      ),
+                    ],
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Buscar',
-                  onPressed: search,
-                  icon: const Icon(Icons.search),
-                ),
-                IconButton(
-                  tooltip: 'Mi ubicación',
-                  onPressed: locate,
-                  icon: const Icon(Icons.my_location),
-                ),
-              ],
+                  stamp(),
+                  Expanded(
+                    child: tab == 1
+                        ? map()
+                        : ListView(
+                            key: ValueKey('$tab-$city'),
+                            padding: const EdgeInsets.only(bottom: 24),
+                            children: [
+                              ...switch (tab) {
+                                0 => home(),
+                                3 => alerts(),
+                                _ => settings(),
+                              },
+                              gap(20),
+                              txt(
+                                'ClimatIA   /   Coquimbo, Chile   ·   v0.2.1\nDatos de Open-Meteo · CC BY 4.0 · Hora de Chile',
+                                12,
+                                muted,
+                              ),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
             ),
-            stamp(),
-            Expanded(
-              child: tab == 1
-                  ? map()
-                  : ListView(
-                      key: ValueKey('$tab-$city'),
-                      padding: const EdgeInsets.only(bottom: 24),
-                      children: [
-                        ...switch (tab) {
-                          0 => home(),
-                          2 => alerts(),
-                          _ => settings(),
-                        },
-                        gap(20),
-                        txt(
-                          'ClimatIA   /   Coquimbo, Chile   ·   v0.1\nDatos de Open-Meteo · CC BY 4.0 · Hora de Chile',
-                          12,
-                          muted,
-                        ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
-      ),
     ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
@@ -422,6 +462,10 @@ class _HomeState extends State<Home> {
           label: 'Inicio',
         ),
         NavigationDestination(icon: Icon(Icons.map_outlined), label: 'Mapa'),
+        NavigationDestination(
+          icon: Icon(Icons.calendar_month_outlined),
+          label: 'Agenda',
+        ),
         NavigationDestination(
           icon: Icon(Icons.notifications_none),
           label: 'Avisos',
@@ -508,6 +552,7 @@ class _HomeState extends State<Home> {
       ],
     ),
     gap(16),
+    if (store != null) ...[agendaSummary(), gap()],
     notice(),
     title('Próximas horas'),
     SingleChildScrollView(
@@ -588,7 +633,7 @@ class _HomeState extends State<Home> {
     txt(advice, 15, muted),
     if (tab == 0)
       TextButton(
-        onPressed: () => setState(() => tab = 2),
+        onPressed: () => setState(() => tab = 3),
         child: const Text('Ver análisis y avisos  →'),
       ),
   ]);
@@ -614,7 +659,34 @@ class _HomeState extends State<Home> {
       ],
     ),
   ]);
+  Widget agendaSummary() {
+    final tasks = store!.tasks.where((t) => !t.done).toList();
+    final today = tasks.where((t) => t.date == day(DateTime.now())).toList();
+    final lateCount = tasks.where((t) => t.late(DateTime.now())).length;
+    return card([
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.calendar_month, color: mint),
+        title: txt('Tu día · ${today.length} pendientes', 16),
+        subtitle: txt(
+          lateCount > 0
+              ? '$lateCount atrasadas'
+              : today.firstOrNull?.name ?? 'Organiza tus actividades',
+          13,
+          muted,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => setState(() {
+          selected = day(DateTime.now());
+          filter = lateCount > 0 ? 2 : 0;
+          tab = 2;
+        }),
+      ),
+    ]);
+  }
+
   List<Widget> alerts() => [
+    if (store != null) agendaSummary(),
     title('Avisos preventivos'),
     notice(),
     gap(),
